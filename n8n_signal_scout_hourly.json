@@ -1,0 +1,93 @@
+{
+  "name": "Signal Scout — Hourly (No-DB)",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "Execute Trigger",
+      "name": "Execute Workflow Trigger",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1,
+      "position": [-600, -160]
+    },
+    {
+      "parameters": {
+        "triggerTimes": {
+          "item": [
+            { "mode": "everyHour" }
+          ]
+        }
+      },
+      "id": "Cron",
+      "name": "Cron (hourly)",
+      "type": "n8n-nodes-base.cron",
+      "typeVersion": 1,
+      "position": [-600, 0]
+    },
+    {
+      "parameters": {
+        "keepOnlySet": true,
+        "values": {
+          "string": [
+            { "name": "url", "value": "={{$env.DEMO_URL || 'https://example.com/pricing'}}" }
+          ]
+        }
+      },
+      "id": "Set URL",
+      "name": "Set: Demo URL",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 2,
+      "position": [-360, 0]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{$json['url']}}",
+        "responseFormat": "string",
+        "options": {
+          "followRedirect": true,
+          "timeout": 10000
+        }
+      },
+      "id": "HTTP Scout",
+      "name": "HTTP: Fetch (scout)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [-120, 0]
+    },
+    {
+      "parameters": {
+        "functionCode": "const crypto=require('crypto'); const h=$json.headers||{}; const body=String($json.body||''); const sig=crypto.createHash('sha256').update(String(h['etag']||'')).update(String(h['last-modified']||'')).update(body.substring(0,4096)).digest('hex'); return [{json:{url:$json.url, statusCode:$json.statusCode, etag:h['etag']||null, last_modified:h['last-modified']||null, scout_sig:sig}}];"
+      },
+      "id": "Compute Sig",
+      "name": "Code: Compute Signature",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [120, 0]
+    },
+    {
+      "parameters": {
+        "keepOnlySet": false,
+        "values": {
+          "string": [
+            { "name": "note", "value": "This workflow is a demo without DB. Connect it to your queue/DB later." }
+          ]
+        }
+      },
+      "id": "Result",
+      "name": "Set: Result (demo)",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 2,
+      "position": [360, 0]
+    }
+  ],
+  "connections": {
+    "Execute Workflow Trigger": { "main": [[{ "node": "Set: Demo URL", "type": "main", "index": 0 }]] },
+    "Cron (hourly)": { "main": [[{ "node": "Set: Demo URL", "type": "main", "index": 0 }]] },
+    "Set: Demo URL": { "main": [[{ "node": "HTTP: HEAD/Range", "type": "main", "index": 0 }]] },
+    "HTTP: HEAD/Range": { "main": [[{ "node": "Code: Compute Signature", "type": "main", "index": 0 }]] },
+    "Code: Compute Signature": { "main": [[{ "node": "Set: Result (demo)", "type": "main", "index": 0 }]] }
+  },
+  "active": false,
+  "settings": { "executionOrder": "v1" },
+  "pinData": {}
+}

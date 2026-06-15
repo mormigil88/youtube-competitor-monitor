@@ -1,0 +1,140 @@
+{
+  "name": "Telegram Digest — Daily",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "Execute Trigger",
+      "name": "Execute Workflow Trigger",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1,
+      "position": [
+        -540,
+        -160
+      ]
+    },
+    {
+      "parameters": {
+        "triggerTimes": {
+          "item": [
+            {
+              "mode": "custom",
+              "cronExpression": "5 10 * * *",
+              "timezone": "Europe/Istanbul"
+            }
+          ]
+        }
+      },
+      "id": "Cron",
+      "name": "Cron (10:05)",
+      "type": "n8n-nodes-base.cron",
+      "typeVersion": 1,
+      "position": [
+        -540,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT ce.id, ce.severity, ce.created_at, s.url, s.type, c.name AS competitor FROM change_event ce JOIN source s ON s.id=ce.source_id JOIN competitor c ON c.id=s.competitor_id WHERE ce.created_at >= now() - interval '24 hours' ORDER BY ce.created_at DESC;"
+      },
+      "id": "Select Events",
+      "name": "DB: Select Events 24h",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 1,
+      "position": [
+        -300,
+        0
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "fwlgudFoguhKAYvK",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "functionCode": "const rows=itemsInput.map(i=>i.json); if(!rows.length){ return [{json:{text:'Дайджест: изменений за сутки нет.'}}]; } const lines=['Дайджест: события за последние 24ч']; for(const r of rows){ lines.push(`• [${r.severity}] ${r.competitor} — ${r.type} — ${r.url}`); } return [{json:{text:lines.join('\n')}}];"
+      },
+      "id": "Format",
+      "name": "Code: Format Digest",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -60,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "url": "https://api.telegram.org/bot{{$env.TELEGRAM_BOT_TOKEN}}/sendMessage",
+        "responseFormat": "json",
+        "options": {
+          "timeout": 30
+        },
+        "sendBody": true,
+        "jsonParameters": true,
+        "bodyParametersJson": "{\"chat_id\": \"{{$env.TELEGRAM_CHAT_ID}}\", \"text\": \"{{$json.text}}\"}"
+      },
+      "id": "Telegram",
+      "name": "HTTP: Telegram sendMessage",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [
+        180,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Cron (10:05)": {
+      "main": [
+        [
+          {
+            "node": "DB: Select Events 24h",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "DB: Select Events 24h": {
+      "main": [
+        [
+          {
+            "node": "Code: Format Digest",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code: Format Digest": {
+      "main": [
+        [
+          {
+            "node": "HTTP: Telegram sendMessage",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Execute Workflow Trigger": {
+      "main": [
+        [
+          {
+            "node": "DB: Select Events 24h",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

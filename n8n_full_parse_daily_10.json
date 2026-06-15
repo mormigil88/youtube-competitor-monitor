@@ -1,0 +1,131 @@
+{
+  "name": "Full Parse — Daily 10:00 (Stubs)",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "Execute Trigger",
+      "name": "Execute Workflow Trigger",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1,
+      "position": [-720, -160]
+    },
+    {
+      "parameters": {
+        "triggerTimes": {
+          "item": [
+            { "mode": "custom", "cronExpression": "0 10 * * *", "timezone": "Europe/Istanbul" }
+          ]
+        }
+      },
+      "id": "Cron",
+      "name": "Cron (10:00)",
+      "type": "n8n-nodes-base.cron",
+      "typeVersion": 1,
+      "position": [-720, 0]
+    },
+    {
+      "parameters": {
+        "keepOnlySet": true,
+        "values": {
+          "number": [
+            { "name": "org_id", "value": 1 },
+            { "name": "source_id", "value": 1 }
+          ],
+          "string": [
+            { "name": "url", "value": "={{$env.FULL_PARSE_DEMO_URL || 'https://example.com/pricing'}}" }
+          ]
+        }
+      },
+      "id": "Set Context",
+      "name": "Set: Context (org/source/url)",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 2,
+      "position": [-480, 0]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{$json['url']}}",
+        "responseFormat": "string",
+        "options": { "followRedirect": true, "timeout": 10000 }
+      },
+      "id": "Fetch URL",
+      "name": "HTTP: Fetch URL",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [-240, 0]
+    },
+    {
+      "parameters": {
+        "functionCode": "const items=[]; for (const it of itemsInput){ const html=it.json.body||it.json.data||it.json; const text=String(html).replace(/<script[\\s\\S]*?<\\/script>/gi,' ').replace(/<style[\\s\\S]*?<\\/style>/gi,' ').replace(/<[^>]+>/g,' ').replace(/\\s+/g,' ').trim(); items.push({json:{...it.json, html, text}});} return items;"
+      },
+      "id": "Normalize",
+      "name": "Code: Normalize Text",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [0, 0]
+    },
+    {
+      "parameters": {
+        "functionCode": "const crypto=require('crypto'); const text=$json.text||''; const text_hash=crypto.createHash('sha256').update(text).digest('hex'); return [{json:{...$json, text_hash, changed:true, last_snapshot_id:null}}];"
+      },
+      "id": "Diff Stub",
+      "name": "Code: Diff Stub (TODO attach DB)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [240, 0]
+    },
+    {
+      "parameters": {
+        "url": "https://api.openai.com/v1/responses",
+        "responseFormat": "json",
+        "options": { "timeout": 60 },
+        "sendBody": true,
+        "jsonParameters": true,
+        "headerParametersJson": "{\"Authorization\":\"Bearer {{$env.OPENAI_API_KEY}}\",\"Content-Type\":\"application/json\"}",
+        "bodyParametersJson": "{\"model\": \"gpt-4o-mini\", \"input\": [{\"role\": \"system\", \"content\": \"You extract structured competitive intelligence from web pages. Output MUST conform to the provided JSON schema.\"}, {\"role\": \"user\", \"content\": \"URL: {{$json.url}}\"}, {\"role\": \"user\", \"content\": \"TEXT (0..15000): {{$json.text.substring(0,15000)}}\"}], \"response_format\": {\"type\": \"json_schema\", \"json_schema\": {\"name\": \"competitor_extraction_schema_v1\", \"schema\": {\"type\": \"object\", \"additionalProperties\": false, \"properties\": {\"brand\": {\"type\": \"string\"}, \"domain\": {\"type\": \"string\"}, \"page_type\": {\"type\": \"string\"}}, \"required\": [\"brand\", \"domain\", \"page_type\"]}}}"
+      },
+      "id": "OpenAI Extract",
+      "name": "HTTP: OpenAI Extract (stub)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [480, -120]
+    },
+    {
+      "parameters": {
+        "functionCode": "const res=itemsInput[0].json; let out=res.output_text||null; if(!out){ const c=res.output?.[0]?.content; if(Array.isArray(c)&&c.length) out=c[0].text; } let data={}; try{ if(out) data=JSON.parse(out);}catch(e){ data={parse_error:String(e)} } return [{json:{...$json, extraction:data}}];"
+      },
+      "id": "Normalize OAI",
+      "name": "Code: Normalize OpenAI Output",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [720, -120]
+    },
+    {
+      "parameters": {
+        "keepOnlySet": true,
+        "values": { "string": [
+          { "name": "note", "value": "TODO: Insert snapshot/extraction/change_event via Postgres once credentials are added." }
+        ] }
+      },
+      "id": "DB Stub",
+      "name": "Set: DB Insert Stubs",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 2,
+      "position": [960, -120]
+    }
+  ],
+  "connections": {
+    "Execute Workflow Trigger": { "main": [[{ "node": "Set: Context (org/source/url)", "type": "main", "index": 0 }]] },
+    "Cron (10:00)": { "main": [[{ "node": "Set: Context (org/source/url)", "type": "main", "index": 0 }]] },
+    "Set: Context (org/source/url)": { "main": [[{ "node": "HTTP: Fetch URL", "type": "main", "index": 0 }]] },
+    "HTTP: Fetch URL": { "main": [[{ "node": "Code: Normalize Text", "type": "main", "index": 0 }]] },
+    "Code: Normalize Text": { "main": [[{ "node": "Code: Diff Stub (TODO attach DB)", "type": "main", "index": 0 }]] },
+    "Code: Diff Stub (TODO attach DB)": { "main": [[{ "node": "HTTP: OpenAI Extract (stub)", "type": "main", "index": 0 }]] },
+    "HTTP: OpenAI Extract (stub)": { "main": [[{ "node": "Code: Normalize OpenAI Output", "type": "main", "index": 0 }]] },
+    "Code: Normalize OpenAI Output": { "main": [[{ "node": "Set: DB Insert Stubs", "type": "main", "index": 0 }]] }
+  },
+  "active": false,
+  "settings": { "executionOrder": "v1" },
+  "pinData": {}
+}

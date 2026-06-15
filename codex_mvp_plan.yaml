@@ -1,0 +1,119 @@
+# codex_mvp_plan.yaml
+meta:
+  project: "AI Competitor Monitor — MVP"
+  created: 2025-09-02
+  owner: "You"
+  artifacts_expected:
+    - HTTPS site with dashboard
+    - n8n workflow running (snapshots/extractions/change_events)
+    - REST API feeding UI
+    - Telegram/Email alerts for high severity
+    - Minimal billing (Stripe test) and orgs/users
+
+prerequisites:
+  - docker>=24, docker-compose>=2
+  - node>=20
+  - domain + DNS access
+  - API keys: OPENAI_API_KEY, TELEGRAM_BOT_TOKEN, STRIPE_SECRET
+  - .env with timezone Europe/Istanbul
+
+variables:
+  DOMAIN: "monitor.example.com"
+  POSTGRES_USER: "monitor"
+  POSTGRES_PASSWORD: "monitor"
+  POSTGRES_DB: "monitor"
+  TIMEZONE: "Europe/Istanbul"
+
+phases:
+  - id: bootstrap
+    title: "Bootstrap repo & .env"
+    tasks:
+      - run: |
+          mkdir -p infra backend frontend n8n db
+          [ -f .env ] || cat > .env <<'EOF'
+          POSTGRES_USER=monitor
+          POSTGRES_PASSWORD=monitor
+          POSTGRES_DB=monitor
+          TZ=Europe/Istanbul
+          GENERIC_TIMEZONE=Europe/Istanbul
+          OPENAI_API_KEY=YOUR_OPENAI_KEY
+          TELEGRAM_BOT_TOKEN=YOUR_TG_BOT_TOKEN
+          STRIPE_SECRET=YOUR_STRIPE_SECRET
+          DOMAIN=monitor.example.com
+          EOF
+    verify:
+      - test -f .env
+    done_when: ".env exists and folders created"
+
+  - id: infra
+    title: "Compose: Postgres, Redis, MinIO, n8n, API, Web"
+    tasks:
+      - write_file: infra/docker-compose.yml
+        content: |
+          services:
+            db:
+              image: postgres:15
+              environment:
+                POSTGRES_USER: monitor
+                POSTGRES_PASSWORD: monitor
+                POSTGRES_DB: monitor
+              ports: ["5432:5432"]
+            redis:
+              image: redis:7-alpine
+            minio:
+              image: minio/minio
+              command: server /data --console-address ":9001"
+              ports: ["9000:9000","9001:9001"]
+            n8n:
+              image: docker.n8n.io/n8nio/n8n:latest
+              environment:
+                - DB_TYPE=postgresdb
+                - DB_POSTGRESDB_HOST=db
+                - DB_POSTGRESDB_DATABASE=monitor
+                - DB_POSTGRESDB_USER=monitor
+                - DB_POSTGRESDB_PASSWORD=monitor
+                - N8N_RUNNERS_ENABLED=true
+                - GENERIC_TIMEZONE=Europe/Istanbul
+                - TZ=Europe/Istanbul
+                - OPENAI_API_KEY=${OPENAI_API_KEY}
+              ports: ["5678:5678"]
+            api:
+              image: node:20-alpine
+            web:
+              image: node:20-alpine
+      - run: docker compose -f infra/docker-compose.yml up -d
+    verify:
+      - docker ps | grep -E "postgres|n8n|redis|minio"
+
+  - id: n8n_import
+    title: "Import workflow & seed"
+    tasks:
+      - run: echo "Import n8n_workflow_competitor_monitor.json via UI or CLI"
+    verify:
+      - echo "Manual check passed"
+
+  - id: backend_frontend
+    title: "Scaffold API and Web (placeholders)"
+    tasks:
+      - write_file: backend/README.md
+        content: |
+          Implement NestJS API with endpoints: GET /api/feed, GET /api/competitors, GET /api/diff
+      - write_file: frontend/README.md
+        content: |
+          Next.js app. Use canvas React component for dashboard UI.
+    verify:
+      - test -f backend/README.md
+      - test -f frontend/README.md
+
+  - id: tests
+    title: "Acceptance checks"
+    tests:
+      - name: "UI reachable"
+        run: curl -s -o /dev/null -w "%{{http_code}}" http://localhost:3000 | grep -E "200|301|302"
+      - name: "n8n editor reachable"
+        run: curl -s -o /dev/null -w "%{{http_code}}" http://localhost:5678 | grep -E "200|301|302"
+
+acceptance_criteria:
+  - At least one source produces snapshot+extraction+change_event
+  - UI shows feed and drawer
+  - Alerts can be sent to Telegram

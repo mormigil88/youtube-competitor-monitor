@@ -1,0 +1,75 @@
+{
+  "name": "Signal Scout — Enqueue Changes",
+  "nodes": [
+    {
+      "parameters": {
+        "triggerTimes": {"item": [{"mode": "everyHour"}]}
+      },
+      "id": "Cron",
+      "name": "Cron (hourly)",
+      "type": "n8n-nodes-base.cron",
+      "typeVersion": 1,
+      "position": [-500, 0]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT id as queue_source_id, org_id, id as source_id, url, type FROM source WHERE is_active=true ORDER BY next_run_at ASC LIMIT 50;"
+      },
+      "id": "Select Sources",
+      "name": "DB: Select Sources",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 1,
+      "position": [-250, 0],
+      "credentials": {"postgres": {"id": "", "name": "monitor-db"}}
+    },
+    {
+      "parameters": {
+        "url": "={{$json[\"url\"]}}",
+        "responseFormat": "string",
+        "options": {
+          "followRedirect": true,
+          "method": "GET",
+          "sendHeaders": true,
+          "timeout": 30,
+          "headers": {"Range": "bytes=0-40960"}
+        }
+      },
+      "id": "HTTP Scout",
+      "name": "HTTP: HEAD/Range",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [0, 0]
+    },
+    {
+      "parameters": {
+        "functionCode": "// Compute a lightweight signature from headers + partial body\nconst crypto = require('crypto');\nconst sig = crypto.createHash('sha256')\n  .update(String($json.headers?.['etag'] || ''))\n  .update(String($json.headers?.['last-modified'] || ''))\n  .update(String($json.body || '').substring(0, 4096))\n  .digest('hex');\nreturn [{ json: { ...$json, scout_sig: sig } }];"
+      },
+      "id": "Compute Sig",
+      "name": "Code: Compute Scout Sig",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [240, 0]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO changed_sources_queue (org_id, source_id, reason, etag, last_modified) VALUES ({{$json[\"org_id\"]}}, {{$json[\"source_id\"]}}, 'scout', {{$json[\"headers\"][\"etag\"] || 'NULL'}}, {{$json[\"headers\"][\"last-modified\"] || 'NULL'}}) RETURNING id;"
+      },
+      "id": "Enqueue",
+      "name": "DB: Enqueue Change",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 1,
+      "position": [480, 0],
+      "credentials": {"postgres": {"id": "", "name": "monitor-db"}}
+    }
+  ],
+  "connections": {
+    "Cron (hourly)": {"main": [[{"node": "DB: Select Sources", "type": "main", "index": 0}]]},
+    "DB: Select Sources": {"main": [[{"node": "HTTP: HEAD/Range", "type": "main", "index": 0}]]},
+    "HTTP: HEAD/Range": {"main": [[{"node": "Code: Compute Scout Sig", "type": "main", "index": 0}]]},
+    "Code: Compute Scout Sig": {"main": [[{"node": "DB: Enqueue Change", "type": "main", "index": 0}]]}
+  },
+  "active": false,
+  "settings": {"executionOrder": "v1"}
+}

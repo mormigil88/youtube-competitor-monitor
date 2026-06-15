@@ -1,0 +1,541 @@
+{
+  "name": "Competitor Monitor — MVP (patched-run)",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "ExecTrigger",
+      "name": "Execute Workflow Trigger",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1,
+      "position": [
+        -460,
+        -260
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "Manual Trigger",
+      "name": "Manual Trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        -400,
+        -200
+      ]
+    },
+    {
+      "parameters": {
+        "triggerTimes": {
+          "item": [
+            {
+              "mode": "everyHour"
+            }
+          ]
+        }
+      },
+      "id": "Cron",
+      "name": "Cron (hourly)",
+      "type": "n8n-nodes-base.cron",
+      "typeVersion": 1,
+      "position": [
+        -400,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "\n-- Select due sources for Client Org only (website/pricing), limit 6\nSELECT s.id as source_id, s.url, s.type, s.competitor_id, s.org_id\nFROM source s\nWHERE s.is_active = true\n  AND s.org_id = (SELECT id FROM org WHERE name='Client Org')\n  AND s.type IN ('website','pricing')\n  AND s.next_run_at <= now()\nORDER BY s.next_run_at ASC\nLIMIT 6;\n"
+      },
+      "id": "Fetch Due Sources",
+      "name": "DB: Fetch Due Sources",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 1,
+      "position": [
+        -100,
+        0
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "fwlgudFoguhKAYvK",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "url": "={{$json[\"url\"]}}",
+        "responseFormat": "string",
+        "options": {
+          "followRedirect": true,
+          "timeout": 15000,
+          "allowUnauthorizedCerts": true,
+          "ignoreResponseCode": true,
+          "fullResponse": true
+        },
+        "method": "GET",
+        "sendHeaders": true,
+        "headerParametersJson": "{\"User-Agent\":\"Mozilla/5.0 (compatible; n8n-bot/1.0)\"}"
+      },
+      "id": "Fetch URL",
+      "name": "HTTP: Fetch URL",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [
+        140,
+        0
+      ],
+      "continueOnFail": true
+    },
+    {
+      "parameters": {
+        "functionCode": "const crypto = require('crypto');\nconst out=[];\nfor (let i=0;i<itemsInput.length;i++){\n  const it=itemsInput[i];\n  const base = $items('DB: Fetch Due Sources', i, 0)?.json || {};\n  const body = String(it.json.body || it.json.data || '');\n  const html = body;\n  const text = body.replace(/<script[\\s\\S]*?<\\/script>/gi,' ')\n    .replace(/<style[\\s\\S]*?<\\/style>/gi,' ')\n    .replace(/<[^>]+>/g,' ')\n    .replace(/\\s+/g,' ')\n    .trim();\n  const hash = crypto.createHash('sha256').update(text).digest('hex');\n  out.push({ json: { ...base, statusCode: it.json.statusCode, headers: it.json.headers, url: it.json.url || base.url, html, text, text_hash: hash } });\n}\nreturn out;\n"
+      },
+      "id": "Normalize Text",
+      "name": "Code: Normalize Text",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        860,
+        0
+      ],
+      "continueOnFail": true
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "={{ `SELECT id, text_hash, text FROM snapshot WHERE source_id = ${$json.source_id} ORDER BY fetched_at DESC LIMIT 1;` }}"
+      },
+      "id": "Get Last Snapshot",
+      "name": "DB: Get Last Snapshot",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 1,
+      "position": [
+        620,
+        0
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "fwlgudFoguhKAYvK",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "functionCode": "const crypto = require('crypto');\n// Take current payload from Normalize Text, and last from DB\nconst curr = $items('Code: Normalize Text', 0, 0)?.json || {};\nconst last = $items('DB: Get Last Snapshot', 0, 0)?.json || null;\nconst text = curr.text || '';\nconst hash = crypto.createHash('sha256').update(text).digest('hex');\nconst changed = !last || last.text_hash !== hash;\nreturn [{ json: { ...curr, text_hash: hash, changed, last_snapshot_id: last?.id || null } }];\n"
+      },
+      "id": "Diff Check",
+      "name": "Code: Diff Check",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        860,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "boolean": [
+            {
+              "value1": "={{$json[\"changed\"]}}"
+            }
+          ]
+        }
+      },
+      "id": "IF Changed",
+      "name": "IF: Changed?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [
+        1100,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "={{ `INSERT INTO snapshot (org_id, source_id, status_code, content_type, url_final, html, text, text_hash, meta)\nVALUES (\n  ${$items(\"Code: Normalize Text\", $itemIndex, 0).json.org_id},\n  ${$items(\"Code: Normalize Text\", $itemIndex, 0).json.source_id},\n  ${$items(\"Code: Normalize Text\", $itemIndex, 0).json.statusCode || 200},\n  'text/html',\n  '${$items(\"Code: Normalize Text\", $itemIndex, 0).json.url}',\n  NULL,\n  '${($items(\"Code: Normalize Text\", $itemIndex, 0).json.text || '').slice(0,500).replace(/'/g,)}',\n  '${$items(\"Code: Normalize Text\", $itemIndex, 0).json.text_hash}',\n  NULL\n)\nRETURNING id;` }}"
+      },
+      "id": "Insert Snapshot",
+      "name": "DB: Insert Snapshot",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 1,
+      "position": [
+        1340,
+        -140
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "fwlgudFoguhKAYvK",
+          "name": "Postgres account"
+        }
+      },
+      "continueOnFail": true
+    },
+    {
+      "parameters": {
+        "url": "https://api.openai.com/v1/responses",
+        "responseFormat": "json",
+        "options": {
+          "timeout": 15000,
+          "followRedirect": true,
+          "allowUnauthorizedCerts": true,
+          "ignoreResponseCode": true,
+          "fullResponse": true
+        },
+        "sendBody": true,
+        "jsonParameters": true,
+        "headerParametersJson": "{Authorization:Bearer {{$items(\\\"DB: Get Org Settings\\\", $itemIndex, 0).json.openai_api_key}},Content-Type:application/json}",
+        "bodyParametersJson": "{\"model\": \"gpt-4o-mini\", \"input\": [{\"role\": \"system\", \"content\": \"You extract structured competitive intelligence from web pages. Output MUST conform to the provided JSON schema. Always infer page_type and brand/domain from context.\"}, {\"role\": \"user\", \"content\": \"Extract fields from this page text and URL.\"}, {\"role\": \"user\", \"content\": \"URL: {{ $json.url }}\"}, {\"role\": \"user\", \"content\": \"TEXT (truncated to 15000 chars): {{ $json.text.substring(0,15000) }}\"}], \"response_format\": {\"type\": \"json_schema\", \"json_schema\": {\"name\": \"competitor_extraction_schema_v1\", \"schema\": {\"type\": \"object\", \"additionalProperties\": false, \"properties\": {\"brand\": {\"type\": \"string\"}, \"domain\": {\"type\": \"string\"}, \"page_type\": {\"type\": \"string\", \"enum\": [\"homepage\", \"pricing\", \"features\", \"blog_post\", \"jobs\", \"about\", \"landing\", \"unknown\"]}, \"offers\": {\"type\": \"array\", \"items\": {\"type\": \"object\", \"additionalProperties\": false, \"properties\": {\"name\": {\"type\": \"string\"}, \"description\": {\"type\": \"string\"}, \"cta\": {\"type\": \"string\"}, \"benefits\": {\"type\": \"array\", \"items\": {\"type\": \"string\"}}, \"target_segment\": {\"type\": \"string\"}}}}, \"pricing\": {\"type\": \"array\", \"items\": {\"type\": \"object\", \"additionalProperties\": false, \"properties\": {\"plan\": {\"type\": \"string\"}, \"price_value\": {\"type\": \"number\"}, \"price_currency\": {\"type\": \"string\"}, \"billing_period\": {\"type\": \"string\", \"enum\": [\"monthly\", \"annual\", \"one_time\", \"usage\", \"unknown\"]}, \"features\": {\"type\": \"array\", \"items\": {\"type\": \"string\"}}}}}, \"channels\": {\"type\": \"array\", \"items\": {\"type\": \"string\"}}, \"socials\": {\"type\": \"object\", \"additionalProperties\": true}, \"contact\": {\"type\": \"object\", \"additionalProperties\": true}, \"hiring_signals\": {\"type\": \"array\", \"items\": {\"type\": \"string\"}}, \"usp\": {\"type\": \"array\", \"items\": {\"type\": \"string\"}}, \"tech_stack_signals\": {\"type\": \"array\", \"items\": {\"type\": \"string\"}}, \"notes\": {\"type\": \"string\"}}, \"required\": [\"brand\", \"domain\", \"page_type\"]}}}}"
+      },
+      "id": "OpenAI Extract",
+      "name": "HTTP: OpenAI Extract (JSON Schema)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [
+        1560,
+        -140
+      ],
+      "continueOnFail": true
+    },
+    {
+      "parameters": {
+        "functionCode": "\n// The OpenAI Responses API returns { output: { [0]: { content: [{type:'output_text', text:'{...json...}'}] } } }\n// Normalize to { data: <parsed json> }\nconst res = itemsInput[0].json;\nlet textJson = null;\n\ntry {\n  const content = res.output?.[0]?.content || res.content || res.choices || [];\n  // Try multiple shapes\n  let raw = null;\n  if (Array.isArray(content) && content.length) {\n    const first = content[0];\n    raw = first?.text || first?.[0]?.text || null;\n  }\n  if (!raw && typeof res.output_text === 'string') raw = res.output_text;\n\n  textJson = raw ? JSON.parse(raw) : (res.json || res);\n} catch (e) {\n  textJson = { parse_error: String(e), raw: res };\n}\n\nreturn [{ json: { data: textJson } }];\n"
+      },
+      "id": "Normalize OpenAI Output",
+      "name": "Code: Normalize OpenAI Output",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1780,
+        -140
+      ],
+      "continueOnFail": true
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "={{ `INSERT INTO extraction (org_id, snapshot_id, data)\nVALUES (${$items(\"Code: Normalize Text\", $itemIndex, 0).json.org_id}, ${$json.id}, '{}'::jsonb)\nRETURNING id;` }}"
+      },
+      "id": "Insert Extraction",
+      "name": "DB: Insert Extraction",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 1,
+      "position": [
+        2000,
+        -140
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "fwlgudFoguhKAYvK",
+          "name": "Postgres account"
+        }
+      },
+      "continueOnFail": true
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "={{ `INSERT INTO change_event (org_id, source_id, prev_snapshot, curr_snapshot, diff_summary, severity)\nVALUES (${$items(\"Code: Normalize Text\", $itemIndex, 0).json.org_id}, ${$items(\"Code: Normalize Text\", $itemIndex, 0).json.source_id}, NULL, ${$items(\"DB: Insert Snapshot\", $itemIndex, 0).json.id}, 'initial snapshot', 'low')\nRETURNING id;` }}"
+      },
+      "id": "Insert Change Event",
+      "name": "DB: Insert Change Event",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 1,
+      "position": [
+        2220,
+        -140
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "fwlgudFoguhKAYvK",
+          "name": "Postgres account"
+        }
+      },
+      "continueOnFail": true
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "={{ `UPDATE source SET next_run_at = now() + make_interval(secs => frequency_sec) WHERE id = ${$items(\"Code: Normalize Text\", $itemIndex, 0).json.source_id};` }}"
+      },
+      "id": "Bump Next Run",
+      "name": "DB: Bump Next Run",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 1,
+      "position": [
+        2440,
+        -140
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "fwlgudFoguhKAYvK",
+          "name": "Postgres account"
+        }
+      },
+      "continueOnFail": true
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE source SET next_run_at = now() + make_interval(secs => frequency_sec) WHERE id = {{$items(\\\"DB: Fetch Due Sources\\\", $itemIndex, 0).json.source_id}};"
+      },
+      "id": "Bump Next Run (No Change)",
+      "name": "DB: Bump Next Run (No Change)",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 1,
+      "position": [
+        1340,
+        160
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "fwlgudFoguhKAYvK",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "language": "javaScript",
+        "jsCode": "const u=String($json.url||'').trim(); return [{json:{...$json,url:u}}];"
+      },
+      "id": "Sanitize URL",
+      "name": "Code: Sanitize URL",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        20,
+        0
+      ],
+      "continueOnFail": true
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "boolean": [
+            {
+              "value1": "={{ (($json['statusCode'] || 0) >= 300) && (($json['statusCode'] || 0) < 400) }}"
+            }
+          ]
+        }
+      },
+      "id": "IfRedirect",
+      "name": "IF: Redirect?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [
+        380,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{$json['headers']['location'] || $json['headers']['Location']}}",
+        "responseFormat": "string",
+        "options": {
+          "followRedirect": true,
+          "allowUnauthorizedCerts": true,
+          "timeout": 15000,
+          "ignoreResponseCode": true,
+          "fullResponse": true
+        },
+        "sendHeaders": true,
+        "headerParametersJson": "{\"User-Agent\":\"Mozilla/5.0 (compatible; n8n-bot/1.0)\"}"
+      },
+      "id": "HttpFollowRedirect",
+      "name": "HTTP: Follow Redirect",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [
+        620,
+        -40
+      ],
+      "continueOnFail": true
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT openai_api_key FROM org_settings WHERE org_id = {{$items(\"DB: Fetch Due Sources\", $itemIndex, 0).json.org_id}};"
+      },
+      "id": "DbGetOrgSettings",
+      "name": "DB: Get Org Settings",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 1,
+      "position": [
+        1180,
+        -140
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "",
+          "name": "Postgres account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Cron (hourly)": {
+      "main": [
+        [
+          {
+            "node": "DB: Fetch Due Sources",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Manual Trigger": {
+      "main": [
+        [
+          {
+            "node": "DB: Fetch Due Sources",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "DB: Fetch Due Sources": {
+      "main": [
+        [
+          {
+            "node": "HTTP: Fetch URL",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP: Fetch URL": {
+      "main": [
+        [
+          {
+            "node": "IF: Redirect?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code: Normalize Text": {
+      "main": [
+        [
+          {
+            "node": "DB: Insert Snapshot",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "DB: Insert Snapshot": {
+      "main": [
+        [
+          {
+            "node": "DB: Get Org Settings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "DB: Insert Change Event": {
+      "main": [
+        [
+          {
+            "node": "DB: Bump Next Run",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code: Sanitize URL": {
+      "main": [
+        [
+          {
+            "node": "HTTP: Fetch URL",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF: Redirect?": {
+      "main": [
+        [
+          {
+            "node": "Code: Normalize Text",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "HTTP: Follow Redirect",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP: Follow Redirect": {
+      "main": [
+        [
+          {
+            "node": "Code: Normalize Text",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Execute Workflow Trigger": {
+      "main": [
+        [
+          {
+            "node": "DB: Fetch Due Sources",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "DB: Insert Extraction": {
+      "main": [
+        [
+          {
+            "node": "DB: Insert Change Event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "DB: Get Org Settings": {
+      "main": [
+        [
+          {
+            "node": "HTTP: OpenAI Extract (JSON Schema)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "meta": {
+    "instanceId": "placeholder"
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

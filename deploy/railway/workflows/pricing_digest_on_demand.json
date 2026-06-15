@@ -1,0 +1,85 @@
+{
+  "name": "Pricing Digest — On Demand",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "Manual",
+      "name": "Manual Trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        -520,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH s AS (\n  SELECT s.id AS source_id, s.type, s.url, c.name AS competitor\n  FROM source s JOIN competitor c ON c.id = s.competitor_id\n  WHERE s.org_id=(SELECT id FROM org WHERE name='Client Org') AND s.is_active=true AND s.type='pricing'\n), ls AS (\n  SELECT DISTINCT ON (source_id) source_id, fetched_at, text\n  FROM snapshot\n  ORDER BY source_id, fetched_at DESC\n)\nSELECT CASE WHEN COUNT(*)=0 THEN 'Дайджест: данных по pricing нет.'\nELSE 'Дайджест (pricing, последние снимки)' || E'\n' || string_agg(\n  (to_char(ls.fetched_at,'HH24:MI') || ' 🟢 ' || s.competitor || ' — ' || s.type || ' — ' || s.url ||\n   COALESCE(CASE WHEN COALESCE(SUBSTRING(ls.text FOR 200),'')<>'' THEN ' — «' || regexp_replace(SUBSTRING(ls.text FOR 200), E'\\s+',' ','g') || '»' ELSE '' END,'')),\n  E'\n'\n) END AS text\nFROM s LEFT JOIN ls ON ls.source_id=s.source_id;"
+      },
+      "id": "SelectPretty",
+      "name": "DB: Build Pricing Digest",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 1,
+      "position": [
+        -270,
+        0
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "fwlgudFoguhKAYvK",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "url": "https://api.telegram.org/bot{{$env.TELEGRAM_BOT_TOKEN}}/sendMessage",
+        "responseFormat": "json",
+        "sendBody": true,
+        "jsonParameters": true,
+        "options": {
+          "timeout": 30,
+          "fullResponse": true
+        },
+        "bodyParametersJson": "{\"chat_id\": \"{{$env.TELEGRAM_CHAT_ID}}\", \"text\": \"{{$json.text}}\"}"
+      },
+      "id": "Telegram",
+      "name": "HTTP: Telegram sendMessage",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [
+        -20,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Manual Trigger": {
+      "main": [
+        [
+          {
+            "node": "DB: Build Pricing Digest",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "DB: Build Pricing Digest": {
+      "main": [
+        [
+          {
+            "node": "HTTP: Telegram sendMessage",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

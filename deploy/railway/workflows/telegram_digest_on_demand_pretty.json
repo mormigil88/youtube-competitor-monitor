@@ -1,0 +1,85 @@
+{
+  "name": "Telegram Digest — On Demand (Pretty)",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "Manual",
+      "name": "Manual Trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        -540,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH ev AS (\n  SELECT\n    ce.created_at,\n    ce.severity,\n    s.type,\n    s.url,\n    c.name AS competitor,\n    sn.text\n  FROM change_event ce\n  JOIN source s ON s.id = ce.source_id\n  JOIN competitor c ON c.id = s.competitor_id\n  LEFT JOIN snapshot sn ON sn.id = ce.curr_snapshot\n  WHERE ce.created_at >= now() - interval '24 hours'\n    AND (ce.diff_summary IS NULL OR ce.diff_summary <> 'initial seeding')\n  ORDER BY ce.created_at DESC\n)\nSELECT CASE\n  WHEN COUNT(*) = 0 THEN 'Дайджест: изменений за сутки нет.'\n  ELSE\n    'Дайджест: события за 24ч' || E'\n' ||\n    string_agg(\n      to_char(created_at, 'HH24:MI') || ' ' ||\n      (CASE severity WHEN 'high' THEN '🔴' WHEN 'medium' THEN '🟠' ELSE '🟢' END) || ' ' ||\n      competitor || ' — ' || type || ' — ' || url ||\n      (CASE\n         WHEN coalesce(substring(text for 160), '') <> '' THEN\n           ' — «' || regexp_replace(substring(text for 160), E'\\s+', ' ', 'g') || '»'\n         ELSE '' END),\n      E'\n'\n    )\nEND AS text\nFROM ev;"
+      },
+      "id": "SelectPretty",
+      "name": "DB: Select Events Pretty",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 1,
+      "position": [
+        -290,
+        0
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "fwlgudFoguhKAYvK",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "url": "https://api.telegram.org/bot{{$env.TELEGRAM_BOT_TOKEN}}/sendMessage",
+        "responseFormat": "json",
+        "sendBody": true,
+        "jsonParameters": true,
+        "options": {
+          "timeout": 30,
+          "fullResponse": true
+        },
+        "bodyParametersJson": "{\"chat_id\": \"{{$env.TELEGRAM_CHAT_ID}}\", \"text\": \"{{$json.text}}\"}"
+      },
+      "id": "Telegram",
+      "name": "HTTP: Telegram sendMessage",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [
+        -40,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Manual Trigger": {
+      "main": [
+        [
+          {
+            "node": "DB: Select Events Pretty",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "DB: Select Events Pretty": {
+      "main": [
+        [
+          {
+            "node": "HTTP: Telegram sendMessage",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

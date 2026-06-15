@@ -1,0 +1,129 @@
+{
+  "name": "competitor_extraction_schema_v1",
+  "schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "brand": {
+        "type": "string"
+      },
+      "domain": {
+        "type": "string"
+      },
+      "page_type": {
+        "type": "string",
+        "enum": [
+          "homepage",
+          "pricing",
+          "features",
+          "blog_post",
+          "jobs",
+          "about",
+          "landing",
+          "unknown"
+        ]
+      },
+      "offers": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "description": {
+              "type": "string"
+            },
+            "cta": {
+              "type": "string"
+            },
+            "benefits": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "target_segment": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "pricing": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "plan": {
+              "type": "string"
+            },
+            "price_value": {
+              "type": "number"
+            },
+            "price_currency": {
+              "type": "string"
+            },
+            "billing_period": {
+              "type": "string",
+              "enum": [
+                "monthly",
+                "annual",
+                "one_time",
+                "usage",
+                "unknown"
+              ]
+            },
+            "features": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "channels": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "socials": {
+        "type": "object",
+        "additionalProperties": true
+      },
+      "contact": {
+        "type": "object",
+        "additionalProperties": true
+      },
+      "hiring_signals": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "usp": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "tech_stack_signals": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "notes": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "brand",
+      "domain",
+      "page_type"
+    ]
+  }
+}

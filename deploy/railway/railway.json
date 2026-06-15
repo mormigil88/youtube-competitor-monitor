@@ -1,0 +1,11 @@
+{
+  "build": {
+    "builder": "docker",
+    "dockerfilePath": "./deploy/railway/Dockerfile"
+  },
+  "deploy": {
+    "startCommand": "n8n start",
+    "healthcheckPath": "/",
+    "sleep": false
+  }
+}
